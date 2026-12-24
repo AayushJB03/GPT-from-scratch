@@ -4,6 +4,8 @@ from pathlib import Path
 
 import torch
 
+from bpe import BPETokenizer
+
 
 class CharTokenizer:
     def __init__(self, characters: str):
@@ -11,6 +13,10 @@ class CharTokenizer:
             raise ValueError("The vocabulary must contain unique characters.")
         self.characters = characters
         self.char_to_id = {char: index for index, char in enumerate(characters)}
+
+    @property
+    def vocab_size(self) -> int:
+        return len(self.characters)
 
     @classmethod
     def from_text(cls, text: str) -> "CharTokenizer":
@@ -25,18 +31,46 @@ class CharTokenizer:
     def decode(self, ids: list[int]) -> str:
         return "".join(self.characters[index] for index in ids)
 
+    def to_state(self) -> dict:
+        return {"kind": "char", "characters": self.characters}
 
-def load_corpus(path: Path, block_size: int) -> tuple[CharTokenizer, torch.Tensor, torch.Tensor]:
+
+def tokenizer_from_checkpoint(checkpoint: dict) -> CharTokenizer | BPETokenizer:
+    if "tokenizer" not in checkpoint:
+        return CharTokenizer(checkpoint["characters"])
+    state = checkpoint["tokenizer"]
+    if state["kind"] == "char":
+        return CharTokenizer(state["characters"])
+    if state["kind"] == "bpe":
+        return BPETokenizer(state["merges"])
+    raise ValueError(f"Unsupported tokenizer: {state['kind']!r}.")
+
+
+def split_corpus(path: Path) -> tuple[str, str]:
     text = path.read_text(encoding="utf-8")
     split = len(text) * 9 // 10
-    if min(split, len(text) - split) <= block_size:
+    return text[:split], text[split:]
+
+
+def load_corpus(
+    path: Path, block_size: int, *, kind: str = "char", vocab_size: int = 288
+) -> tuple[CharTokenizer | BPETokenizer, torch.Tensor, torch.Tensor]:
+    train_text, val_text = split_corpus(path)
+    if kind == "bpe":
+        tokenizer = BPETokenizer.from_text(train_text, vocab_size)
+    elif kind == "char":
+        tokenizer = CharTokenizer.from_text(train_text + val_text)
+    else:
+        raise ValueError(f"Unsupported tokenizer: {kind!r}.")
+    train_ids = torch.tensor(tokenizer.encode(train_text), dtype=torch.long)
+    val_ids = torch.tensor(tokenizer.encode(val_text), dtype=torch.long)
+    if min(len(train_ids), len(val_ids)) <= block_size:
         raise ValueError(
-            f"Both corpus splits need at least {block_size + 1} characters. "
-            "Use a longer corpus or reduce --block-size."
+            f"Both corpus splits need at least {block_size + 1} tokens "
+            f"after {kind} tokenization (got {len(train_ids)} train and {len(val_ids)} validation). "
+            "Use a longer corpus, fewer BPE merges, or reduce --block-size."
         )
-    tokenizer = CharTokenizer.from_text(text)
-    ids = torch.tensor(tokenizer.encode(text), dtype=torch.long)
-    return tokenizer, ids[:split], ids[split:]
+    return tokenizer, train_ids, val_ids
 
 
 def get_batch(

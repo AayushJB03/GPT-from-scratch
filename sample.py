@@ -5,7 +5,8 @@ from pathlib import Path
 
 import torch
 
-from data import CharTokenizer
+from bpe import BPETokenizer
+from data import tokenizer_from_checkpoint
 from model import GPT, GPTConfig
 
 
@@ -13,7 +14,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, default=Path("checkpoints/gpt.pt"))
     parser.add_argument("--prompt", default="\n", help="starting text (defaults to a newline)")
-    parser.add_argument("--max-new-tokens", type=int, default=120, help="characters to append")
+    parser.add_argument("--max-new-tokens", type=int, default=120, help="tokens to append")
     parser.add_argument("--temperature", type=float, default=0.8)
     parser.add_argument("--top-k", type=int, help="sample from at most this many candidates")
     parser.add_argument("--device", choices=("cpu", "cuda"), help="default: CUDA when available")
@@ -29,7 +30,7 @@ def main():
 
     try:
         checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
-        tokenizer = CharTokenizer(checkpoint["characters"])
+        tokenizer = tokenizer_from_checkpoint(checkpoint)
         model = GPT(GPTConfig(**checkpoint["config"]))
         model.load_state_dict(checkpoint["model"])
         model.to(device).eval()
@@ -37,7 +38,12 @@ def main():
         output = model.generate(prompt, args.max_new_tokens, args.temperature, args.top_k)
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    print(tokenizer.decode(output[0].tolist()))
+    ids = output[0].tolist()
+    if isinstance(tokenizer, BPETokenizer):
+        # Sampled bytes can be invalid UTF-8 or end midway through a character.
+        print(tokenizer.decode(ids, errors="replace"))
+    else:
+        print(tokenizer.decode(ids))
 
 
 if __name__ == "__main__":

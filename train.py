@@ -1,4 +1,4 @@
-"""Train a character-level GPT and save its weights, vocabulary, and configuration."""
+"""Train a GPT and save its weights, tokenizer, and configuration."""
 
 import argparse
 from dataclasses import asdict
@@ -32,9 +32,11 @@ def train(args):
         raise ValueError("CUDA is unavailable. Use --device cpu.")
     torch.manual_seed(args.seed)
 
-    tokenizer, train_ids, val_ids = load_corpus(args.data, args.block_size)
+    tokenizer, train_ids, val_ids = load_corpus(
+        args.data, args.block_size, kind=args.tokenizer, vocab_size=args.vocab_size
+    )
     config = GPTConfig(
-        vocab_size=len(tokenizer.characters),
+        vocab_size=tokenizer.vocab_size,
         block_size=args.block_size,
         n_embd=args.n_embd,
         n_head=args.n_head,
@@ -43,8 +45,11 @@ def train(args):
     model = GPT(config).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
     parameters = sum(parameter.numel() for parameter in model.parameters())
-    print(f"Device: {device} | Parameters: {parameters:,} | Vocabulary: {config.vocab_size}")
-    print(f"Corpus: {len(train_ids):,} train characters | {len(val_ids):,} validation characters")
+    print(
+        f"Device: {device} | Parameters: {parameters:,} "
+        f"| Tokenizer: {args.tokenizer} | Vocabulary: {config.vocab_size}"
+    )
+    print(f"Corpus: {len(train_ids):,} train tokens | {len(val_ids):,} validation tokens")
 
     baseline = validation_loss(model, val_ids, args.batch_size, args.eval_batches, device, args.seed)
     print(f"Step 0/{args.steps} | val loss {baseline:.4f}", flush=True)
@@ -69,7 +74,7 @@ def train(args):
     torch.save(
         {
             "config": asdict(config),
-            "characters": tokenizer.characters,
+            "tokenizer": tokenizer.to_state(),
             "model": model.state_dict(),
         },
         args.out,
@@ -80,10 +85,12 @@ def train(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=Path("data/demo.txt"), help="UTF-8 corpus")
+    parser.add_argument("--tokenizer", choices=("char", "bpe"), default="char")
+    parser.add_argument("--vocab-size", type=int, default=288, help="target BPE vocabulary size")
     parser.add_argument("--out", type=Path, default=Path("checkpoints/gpt.pt"), help="checkpoint path")
     parser.add_argument("--steps", type=int, default=300, help="optimizer updates")
     parser.add_argument("--batch-size", type=int, default=16, help="windows per update")
-    parser.add_argument("--block-size", type=int, default=48, help="context length in characters")
+    parser.add_argument("--block-size", type=int, default=48, help="context length in tokens")
     parser.add_argument("--n-embd", type=int, default=64, help="embedding width")
     parser.add_argument("--n-head", type=int, default=4, help="attention heads per block")
     parser.add_argument("--n-layer", type=int, default=2, help="Transformer blocks")
