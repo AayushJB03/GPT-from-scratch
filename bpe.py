@@ -54,3 +54,28 @@ class BPETokenizer:
             merges.append(pair)
             ids = _merge_pair(ids, pair, token_id)
         return cls(merges)
+
+    def encode(self, text: str) -> list[int]:
+        ids = list(text.encode("utf-8"))
+        while len(ids) > 1:
+            candidates = (
+                (self.merge_ids[pair], pair)
+                for pair in zip(ids, ids[1:])
+                if pair in self.merge_ids
+            )
+            first_merge = min(candidates, default=None)
+            if first_merge is None:
+                break
+            token_id, pair = first_merge
+            ids = _merge_pair(ids, pair, token_id)
+        return ids
+
+    def decode(self, ids: list[int], *, errors: str = "strict") -> str:
+        if any(not 0 <= token_id < self.vocab_size for token_id in ids):
+            raise ValueError("BPE token ID is outside the vocabulary.")
+        return b"".join(self.token_bytes[token_id] for token_id in ids).decode(
+            "utf-8", errors=errors
+        )
+
+    def to_state(self) -> dict:
+        return {"kind": "bpe", "merges": [list(pair) for pair in self.merges]}
